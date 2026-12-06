@@ -83,6 +83,17 @@ class TestLegoRun(unittest.TestCase):
         self.assertFalse(h.sent[0]["silent"])
         self.assertIn("BŁĄD CENOWY", h.sent[0]["text"])
 
+    def test_no_valuation_only_retiring_sets(self):
+        cur = {"status": "success", "sets": [{"name": "Stitch", "LEGOCom": {"DE": {"retailPrice": 64.99,
+                                               "dateLastAvailable": "2030-07-01T00:00:00Z"}}}]}
+        h = self.harness([("LEGO 43249 Stitch za 129 zł", "https://p/s", None, "")], olx_data=olx([]), brick=cur)
+        h.run(env={"BRICKSET_API_KEY": "x"})
+        self.assertEqual(h.sent, [])                      # -55% od katalogowej, ale bez wyceny i niewycofywany → cisza
+        h2 = self.harness([("LEGO 42151 Bugatti za 99 zł", "https://p/b", None, "")], olx_data=olx([]))
+        h2.run(env={"BRICKSET_API_KEY": "x"})
+        self.assertEqual(len(h2.sent), 1)                 # wycofany i −53% → warto sprawdzić ręcznie
+        self.assertIn("bez wyceny", h2.sent[0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

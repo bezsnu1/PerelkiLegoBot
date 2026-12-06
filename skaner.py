@@ -114,8 +114,8 @@ def evaluate(deal, product, cat, comps, cfg, state, rates, funnel):
         a["kind_alert"] = "error"
     elif profit is not None and profit >= mp and roi >= mr:
         a["kind_alert"] = "deal"
-    elif sale is None and disc >= t.get("nocomp_min_discount", 0.45):
-        a["kind_alert"] = "nocomp"
+    elif sale is None and disc >= t.get("nocomp_min_discount", 0.45) and (info.get("retiring") or not t.get("nocomp_only_retiring")):
+        a["kind_alert"] = "nocomp"                         # bez wyceny tylko pewniaki (np. wycofane LEGO mocno poniżej katalogowej)
     else:
         key = "zysk_za_maly" if sale else "bez_wyceny"
         funnel[key] = funnel.get(key, 0) + 1

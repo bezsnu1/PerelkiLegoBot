@@ -33,8 +33,9 @@
     "min_profit_pln": 30,
     "min_roi": 0.2,
     "loud_profit_pln": 80,
-    "nocomp_min_discount": 0.45,
-    "retiring_factor": 0.7
+    "nocomp_min_discount": 0.4,
+    "retiring_factor": 0.7,
+    "nocomp_only_retiring": true
   },
   "comps": {
     "max_lookups_per_run": 30,
