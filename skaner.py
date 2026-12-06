@@ -16,6 +16,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import ai as ai_mod
 import core
 from core import fold, now_ts, today, notify
 
@@ -77,7 +78,7 @@ def collect(cfg, state, rates, full, ts, stats):
 
 
 # ----------------------------------------------------------------------------- ocena
-def evaluate(deal, product, cat, comps, cfg, state, rates, funnel):
+def evaluate(deal, product, cat, comps, cfg, state, rates, funnel, ai=None):
     """Słownik alertu albo None."""
     price = deal["price_pln"]
     if price is None:
@@ -97,6 +98,14 @@ def evaluate(deal, product, cat, comps, cfg, state, rates, funnel):
     rrp_src = info.get("rrp_src") or ("ze sklepu" if deal.get("was_pln") else None)
     disc = 1 - price / rrp if rrp and rrp > price else (deal["pct"] / 100 if deal.get("pct") else 0)
     est = comps.estimate(product)
+    worth = not rrp or price <= rrp * cfg.get("ai", {}).get("max_price_to_rrp", 0.85)   # bez rabatu szkoda zapytania
+    if (est is None or est.get("sale") is None) and ai is not None and ai.enabled and worth:
+        if ai._budget():
+            got = ai.value(product, price, cfg, rrp)       # OLX/Vinted nie odpowiedziały – AI z wyszukiwarką Google
+            if got is not None:
+                est = got
+        elif not ai.dead and deal["kind"] == "rss":
+            deal["_retry"] = True                          # skończył się budżet AI w tym skanie – oceń w następnym
     sale = est["sale"] if est else None
     profit = roi = None
     if sale:
@@ -160,9 +169,19 @@ def format_alert(a, cat):
         lines.append(f"🏷 Katalogowa {a['rrp']:.0f} zł ({e(a['rrp_src'] or '')}) → <b>−{a['disc'] * 100:.0f}%</b>")
     est = a.get("est")
     if a.get("sale"):
-        kind = "nowe" if est["new"] else "nowe+używane"
-        lines.append(f"📈 {est['src']} ({kind}, {est['n']} ofert): sprzedasz za ~{a['sale']:.0f} zł → "
+        kind = "nowe" if est["new"] else "używane"
+        shop = f", sklep od {est['shop_min']:.0f} zł" if est.get("shop_min") else ""
+        lines.append(f"📈 {est['src']} ({kind}, {est['n']} ofert{shop}): sprzedasz za ~{a['sale']:.0f} zł → "
                      f"zysk <b>{a['profit']:.0f} zł</b> (ROI {a['roi'] * 100:.0f}%)")
+        if est.get("src") == "AI+Google":
+            info = [x for x in (f"popyt {est['demand']}" if est.get("demand") else None,
+                                f"pewność {est['conf']:.0%}" if est.get("conf") else None) if x]
+            if est.get("notes"):
+                info.append(str(est["notes"])[:120])
+            if info:
+                lines.append("🧠 " + e(" · ".join(info)))
+            if est.get("sources"):
+                lines.append("📚 " + e(", ".join(str(x)[:30] for x in est["sources"][:3])))
     elif a.get("breakeven"):
         lines.append(f"🎯 Kupuj, jeśli najtańsze <b>nowe</b> na OLX/Vinted są ≥ <b>{a['breakeven']:.0f} zł</b> "
                      f"(wtedy zysk ≥ {a['target_profit']:.0f} zł) – przyciski niżej pokazują je od najtańszych")
@@ -217,18 +236,27 @@ def run(args, full=True):
     if feedback and not dry and os.environ.get("TELEGRAM_CHAT_ID"):
         want_report = core.poll_feedback(state)[1]
     comps = core.Comps(cfg, state, None if full else cfg["comps"].get("light_lookups", 12))
+    ai = ai_mod.Gemini(cfg, state)
     stats = {"feeds_ok": 0, "feeds_fail": []}
     deals = collect(cfg, state, rates, full, ts, stats)
     funnel = {"nowe_wpisy": len(deals)}
     alerts, general = [], []
+    deals.sort(key=lambda d: (not d["is_err"], -(d["pct"] or 0), -(d["temp"] or 0)))
     for d in deals:
         product = cat.match(d, cfg)
+        if not product and ai.enabled and hasattr(cat, "ai_candidate") and cat.ai_candidate(d, cfg):
+            found = ai.identify(d["title"], d["price_pln"])  # model spoza katalogu – rozpoznaje AI
+            product = cat.product_from_ai(found, cfg) if found else None
+            if product:
+                funnel["rozpoznane_przez_ai"] = funnel.get("rozpoznane_przez_ai", 0) + 1
         if not product:
             if cat.is_general(d, cfg):
                 general.append(d)
             continue
         funnel["rozpoznane"] = funnel.get("rozpoznane", 0) + 1
-        a = evaluate(d, product, cat, comps, cfg, state, rates, funnel)
+        a = evaluate(d, product, cat, comps, cfg, state, rates, funnel, ai)
+        if d.get("_retry"):
+            state["seen"].pop(d["key"], None)
         if d["price_pln"]:
             record_price(state, product, d["price_pln"], ts)
         if a:
@@ -287,14 +315,15 @@ def daily_report(cfg, cat, state, stats, comps, title="raport dzienny"):
     recs = list(state["alog"].values())
     up, down = sum(r.get("fb") == "+" for r in recs), sum(r.get("fb") == "-" for r in recs)
     lines = [f"📊 <b>{html.escape(cat.NAME)} – {title}</b>",
-             f"Skanów: {d.get('scans', 0)}, nowych wpisów: {d.get('nowe_wpisy', 0)}, rozpoznanych produktów: {d.get('rozpoznane', 0)}, "
+             f"Skanów: {d.get('scans', 0)}, nowych wpisów: {d.get('nowe_wpisy', 0)}, rozpoznanych produktów: {d.get('rozpoznane', 0)}"
+             + (f" (w tym przez AI: {d['rozpoznane_przez_ai']})" if d.get("rozpoznane_przez_ai") else "") + ", "
              f"alertów: {d.get('alerts', 0)}",
              f"Odpadło: zysk za mały {d.get('zysk_za_maly', 0)}, bez wyceny {d.get('bez_wyceny', 0)}, "
              f"poza przedziałem {cfg['min_price_pln']}–{cfg['max_price_pln']} zł {d.get('poza_przedzialem_cen', 0)}, "
              f"już wysłane {d.get('juz_wyslane', 0)}",
              f"Źródła okazji ok: {stats['feeds_ok']}/{len(cfg.get('feeds', []))}"
              + (f" (nie działa: {', '.join(stats['feeds_fail'])})" if stats["feeds_fail"] else ""),
-             f"Wycena: {comps.status_text()}"]
+             f"Wycena: {comps.status_text()}", ai_mod.Gemini(cfg, state).status_text()]
     lines += cat.status_lines(state, cfg)
     if up + down:
         lines.append(f"Oceny (30 dni): 👍 {up} / 👎 {down} – trafność {up / (up + down) * 100:.0f}%")
