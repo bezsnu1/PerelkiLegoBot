@@ -30,6 +30,13 @@ class TestRaport(unittest.TestCase):
         other = [{"update_id": 6, "message": {"text": "/raport", "chat": {"id": 999}}}]   # obcy czat – ignoruj
         self.assertEqual(self.run_once(h, other, full=False), [])
 
+    def test_no_chat_id_does_not_consume_deals(self):
+        from helpers import rss
+        h = Harness("config.json", [("pepper.pl/rss/nowe", lambda p: Resp(None, 200, rss([("LEGO 42151 za 99 zł", "https://p/1", None, "")])))])
+        res = h.run(env={"TELEGRAM_CHAT_ID": ""})
+        self.assertEqual(res["sent"], 0)
+        self.assertEqual(res["state"]["seen"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

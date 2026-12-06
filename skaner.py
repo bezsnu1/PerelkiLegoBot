@@ -28,6 +28,10 @@ def load_cfg():
 
 def load_state(path):
     st = core.load_json(path, {})
+    if not st.get("reset_v1"):          # jednorazowo: alerty z czasu bez TELEGRAM_CHAT_ID nie dotarły – ocenić je jeszcze raz
+        for k in ("seen", "sent", "alog"):
+            st.pop(k, None)
+        st["reset_v1"] = True
     for k, v in (("seen", {}), ("sent", {}), ("hist", {}), ("alog", {}), ("daily", {}), ("shops", {}), ("near", [])):
         st.setdefault(k, v)
     return st
@@ -198,6 +202,11 @@ def run(args, full=True):
     if not dry and os.environ.get("TELEGRAM_BOT_TOKEN") and not os.environ.get("TELEGRAM_CHAT_ID"):
         for cid, who in core.answer_chat_ids(state):       # jeszcze bez chat_id: bot odpisuje go na Telegramie
             print(f"chat_id: {cid} | {who}")
+    if not dry and not (os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID")):
+        print("Brak TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID – nie skanuję, żeby okazje nie przepadły bez wysłania.")
+        if not args.no_save:
+            core.save_json(args.state, state)
+        return {"alerts": [], "general": [], "sent": 0, "state": state, "funnel": {}}
     want_report = False
     if feedback and not dry and os.environ.get("TELEGRAM_CHAT_ID"):
         want_report = core.poll_feedback(state)[1]
@@ -337,7 +346,10 @@ def main():
     ap.add_argument("--max-minutes", type=float, default=335)
     ap.add_argument("--get-chat-id", action="store_true")
     ap.add_argument("--test-telegram", action="store_true")
+    ap.add_argument("--diagnoza", action="store_true", help="sprawdź, które adresy źródeł działają")
     args = ap.parse_args()
+    if args.diagnoza:
+        return core.diagnose(load_cfg())
     if args.get_chat_id:
         sys.exit(0 if core.get_chat_id() else 1)
     if args.test_telegram:

@@ -62,7 +62,7 @@ class Harness:
             return True
         patches = [mock.patch.object(core, "http_get", self.http), mock.patch.object(skaner, "load_cfg", lambda: self.cfg),
                    mock.patch.object(skaner, "notify", fake_notify), mock.patch.object(core.time, "sleep", lambda s: None),
-                   mock.patch.dict("os.environ", dict({"FEEDBACK": "0"}, **(env or {})), clear=False)]
+                   mock.patch.dict("os.environ", dict({"FEEDBACK": "0", "TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "-1"}, **(env or {})), clear=False)]
         for p in patches:
             p.start()
         try:

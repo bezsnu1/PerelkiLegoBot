@@ -41,7 +41,7 @@ def match(deal, cfg):
     if len(nums) != 1:
         return None                                        # brak numeru albo zbiorcza promocja na wiele zestawów
     n = nums[0]
-    name = re.sub(r"\s+", " ", re.sub(r"(?i)\b(lego|klocki|" + n + r")\b", "", deal["title"].split(" za ")[0])).strip(" -–|,:")
+    name = re.sub(r"\s+", " ", re.sub(r"(?i)\b(lego|klocki|" + n + r")\b", "", re.split(r"\s(?:za|w|für|fur|bei|ab|statt|@|\||–)\s", deal["title"])[0])).strip(" -–|,:")
     return {"key": f"lego:{n}", "id": n, "name": f"LEGO {n} {name[:70]}".strip(), "query": f"lego {n}",
             "must": [], "must_re": [re.compile(r"(?<!\d)" + n + r"(?!\d)")], "exclude": lc.get("exclude_comps", [])}
 

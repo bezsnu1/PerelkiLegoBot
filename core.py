@@ -665,6 +665,54 @@ def code_changed(head):
     return bool(head and remote and remote[0] != head)
 
 
+DIAG_URLS = [
+    "https://www.pepper.pl/rss/nowe", "https://www.pepper.pl/rss/hot", "https://www.pepper.pl/rss/goraca",
+    "https://www.pepper.pl/rss/wszystkie", "https://www.pepper.pl/rss/all",
+    "https://www.pepper.pl/rss/grupa/lego", "https://www.pepper.pl/rss/grupy/lego", "https://www.pepper.pl/rss/group/lego",
+    "https://www.pepper.pl/rss/groups/lego", "https://www.pepper.pl/rss/tag/lego", "https://www.pepper.pl/rss/lego",
+    "https://www.pepper.pl/rss/szukaj?q=lego", "https://www.pepper.pl/rss/search?q=lego", "https://www.pepper.pl/rss/search/lego",
+    "https://www.pepper.pl/rss/keyword/lego", "https://www.pepper.pl/rss/keyword?q=lego", "https://www.pepper.pl/search/rss?q=lego",
+    "https://www.pepper.pl/rss/grupa/bledy-cenowe", "https://www.pepper.pl/rss/groups/bledy-cenowe",
+    "https://www.pepper.pl/rss/tag/blad-cenowy", "https://www.pepper.pl/rss/grupa/elektronika",
+    "https://www.pepper.pl/rss/groups/elektronika", "https://www.pepper.pl/rss/grupa/gaming",
+    "https://www.mydealz.de/rss/new", "https://www.mydealz.de/rss/gruppe/lego", "https://www.mydealz.de/rss/search?q=lego",
+    "https://www.mydealz.de/rss/groups/lego", "https://www.mydealz.de/rss/keyword/lego",
+]
+
+
+def diagnose(cfg):
+    """Wypisuje, które adresy RSS i usługi wyceny działają z serwera, na którym chodzi skaner."""
+    print("=== RSS ===")
+    urls = DIAG_URLS + [u for f in cfg.get("feeds", []) for u in (f.get("urls") or [f["url"]]) if u not in DIAG_URLS]
+    for u in urls:
+        r = http_get(u, headers={"Accept": "application/rss+xml,application/xml,text/xml"}, retries=0, timeout=15)
+        items = parse_rss(r.text) if r is not None and r.status_code == 200 else []
+        lego = sum("lego" in fold(i["title"]) for i in items)
+        print(f"{'OK ' if items else 'ZLE'} {r.status_code if r is not None else 'brak'} items={len(items):3d} lego={lego:2d} "
+              f"{r.headers.get('content-type', '')[:30] if r is not None else '':30s} {u}"
+              + (f" | np. {items[0]['title'][:60]!r}" if items else ""))
+    print("=== Wycena ===")
+    c = Comps(cfg, {})
+    for q in ("lego 42151", "jbl flip 6"):
+        o, v = c.fetch_olx(q), c.fetch_vinted(q)
+        print(f"{q!r}: OLX {len(o) if o is not None else 'BŁĄD'} ogłoszeń (nowe: {sum(x['new'] is True for x in o or [])}), "
+              f"Vinted {len(v) if v is not None else 'BŁĄD'} ogłoszeń (nowe: {sum(x['new'] is True for x in v or [])})")
+    print("statystyki:", c.status_text())
+    key = os.environ.get("BRICKSET_API_KEY")
+    if key:
+        r = http_get("https://brickset.com/api/v3.asmx/getSets", retries=0,
+                     params={"apiKey": key, "userHash": "", "params": json.dumps({"setNumber": "42151-1"})})
+        try:
+            d = r.json()
+            s = (d.get("sets") or [{}])[0]
+            print("Brickset:", d.get("status"), d.get("message", ""), s.get("name"), (s.get("LEGOCom") or {}).get("DE"),
+                  s.get("exitDate"))
+        except (ValueError, AttributeError):
+            print("Brickset: brak odpowiedzi", r.status_code if r is not None else "")
+    else:
+        print("Brickset: brak klucza w tym repo")
+
+
 def olx_url(query):
     return "https://www.olx.pl/oferty/q-" + quote(re.sub(r"\s+", "-", query.strip())) + "/"
 

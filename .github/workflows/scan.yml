@@ -10,7 +10,7 @@ on:
       tryb:
         description: "Co zrobić"
         type: choice
-        options: [skan, test_telegram, pokaz_chat_id]
+        options: [skan, test_telegram, pokaz_chat_id, diagnoza]
         default: skan
 
 permissions:
@@ -44,6 +44,10 @@ jobs:
       - name: Pokaż chat_id (napisz najpierw coś do bota albo /start w grupie)
         if: ${{ inputs.tryb == 'pokaz_chat_id' }}
         run: python skaner.py --get-chat-id
+
+      - name: Diagnoza źródeł
+        if: ${{ inputs.tryb == 'diagnoza' }}
+        run: python skaner.py --diagnoza
 
       - name: Test Telegrama
         if: ${{ inputs.tryb == 'test_telegram' }}
