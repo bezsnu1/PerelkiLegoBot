@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Perełki – skaner okazji pod resell na OLX/Vinted. Kategoria (LEGO albo elektronika) z config.json → "category".
+
+Jedno przejście:
+  1. Nowe wpisy z portali okazji (RSS Pepper / mydealz …) + opcjonalnie przecenione produkty ze sklepów (shops.json).
+  2. Rozpoznanie produktu: LEGO po numerze zestawu, elektronika po modelu z katalogu (config.json → catalog).
+  3. Cena katalogowa / wycofanie z produkcji (LEGO: Brickset), historia cen widziana przez skaner.
+  4. Wycena odsprzedaży z OLX i Vinted – tylko ogłoszenia tego samego produktu, najpierw nowe/zafoliowane.
+  5. Zysk po dostawie i kosztach sprzedaży → alert na Telegram (osobny bot/czat dla każdej kategorii).
+"""
+import argparse
+import html
+import importlib
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+import core
+from core import fold, now_ts, today, notify
+
+ROOT = core.ROOT
+
+
+def load_cfg():
+    return core.load_json(ROOT / "config.json", {})
+
+
+def load_state(path):
+    st = core.load_json(path, {})
+    for k, v in (("seen", {}), ("sent", {}), ("hist", {}), ("alog", {}), ("daily", {}), ("shops", {}), ("near", [])):
+        st.setdefault(k, v)
+    return st
+
+
+# ----------------------------------------------------------------------------- zbieranie okazji
+def collect(cfg, state, rates, full, ts, stats):
+    deals = []
+    for feed in cfg.get("feeds", []):
+        if feed.get("full_only") and not full:
+            continue
+        items = core.fetch_feed(feed)
+        if items is None:
+            stats["feeds_fail"].append(feed["name"])
+            continue
+        stats["feeds_ok"] += 1
+        for it in items:
+            if not it["link"] or it["link"] in state["seen"]:
+                continue
+            state["seen"][it["link"]] = ts
+            deals.append(core.rss_deal(it, feed, rates, cfg))
+    if full:
+        shops = core.load_json(ROOT / "shops.json", [])
+        res = core.parallel_map(lambda s: core.shop_products(s, cfg.get("shop_max_pages", 4)), shops, workers=6)
+        for shop, products in zip(shops, res):
+            info = state["shops"].setdefault(shop["domain"], {"fails": 0})
+            if products is None:
+                info["fails"] += 1
+                continue
+            info["fails"], info["count"] = 0, len(products)
+            for p in products:
+                d = core.shop_deal(p, shop, rates)
+                last = state.setdefault("shop_last", {}).get(d["key"])
+                state["shop_last"][d["key"]] = [round(d["price_pln"], 2), ts]
+                if last and d["price_pln"] >= last[0] * 0.97:
+                    continue                                   # cena się nie zmieniła – już oceniane
+                drop = last and d["price_pln"] <= last[0] * (1 - cfg.get("shop_drop", 0.3))
+                if drop or (d["pct"] or 0) >= cfg.get("shop_min_pct", 30):
+                    if drop:
+                        d["signals"] = [f"spadek ceny z {last[0]:.0f} zł"]
+                    deals.append(d)
+    return deals
+
+
+# ----------------------------------------------------------------------------- ocena
+def evaluate(deal, product, cat, comps, cfg, state, rates, funnel):
+    """Słownik alertu albo None."""
+    price = deal["price_pln"]
+    if price is None:
+        funnel["bez_ceny"] = funnel.get("bez_ceny", 0) + 1
+        return None
+    if not deal["is_err"] and not (cfg["min_price_pln"] <= price <= cfg["max_price_pln"]):
+        funnel["poza_przedzialem_cen"] = funnel.get("poza_przedzialem_cen", 0) + 1
+        return None
+    sent = state["sent"].get(product["key"])
+    if sent and now_ts() - sent["ts"] < cfg.get("resend_days", 10) * 86400 and price >= sent["price"] * 0.95:
+        funnel["juz_wyslane"] = funnel.get("juz_wyslane", 0) + 1
+        return None
+    ship = 0 if deal["free_ship"] else cfg["ship_pln"].get(deal["region"], cfg["ship_pln"].get("EU", 30))
+    landed = price + ship
+    info = cat.enrich(product, deal, cfg, state, rates) or {}
+    rrp = info.get("rrp_pln") or deal.get("was_pln")
+    rrp_src = info.get("rrp_src") or ("ze sklepu" if deal.get("was_pln") else None)
+    disc = 1 - price / rrp if rrp and rrp > price else (deal["pct"] / 100 if deal.get("pct") else 0)
+    est = comps.estimate(product)
+    sale = est["sale"] if est else None
+    profit = roi = None
+    if sale:
+        net = sale * (1 - cfg.get("sale_fee_pct", 0)) - cfg.get("sale_cost_pln", 3)
+        profit, roi = net - landed, (net - landed) / landed
+    hist = state["hist"].get(product["key"])
+    a = {**deal, "product": product, "info": info, "ship": ship, "landed": landed, "rrp": rrp, "rrp_src": rrp_src,
+         "disc": disc, "est": est, "sale": sale, "profit": profit, "roi": roi,
+         "hist_min": hist["min"] if hist else None, "hist_ts": hist["ts"] if hist else None}
+    t = cfg["thresholds"]
+    mp, mr = t["min_profit_pln"], t["min_roi"]
+    if info.get("retiring"):                                # wycofywane zestawy: zysk rośnie z czasem, niższy próg
+        mp, mr = mp * t.get("retiring_factor", 0.7), mr * t.get("retiring_factor", 0.7)
+    if deal["is_err"]:
+        a["kind_alert"] = "error"
+    elif profit is not None and profit >= mp and roi >= mr:
+        a["kind_alert"] = "deal"
+    elif sale is None and disc >= t.get("nocomp_min_discount", 0.45):
+        a["kind_alert"] = "nocomp"
+    else:
+        key = "zysk_za_maly" if sale else "bez_wyceny"
+        funnel[key] = funnel.get(key, 0) + 1
+        if profit is not None:
+            funnel.setdefault("_near", []).append((round(profit), product["name"][:50], round(price)))
+        return None
+    a["loud"] = a["kind_alert"] == "error" or (profit is not None and profit >= t.get("loud_profit_pln", 100))
+    return a
+
+
+def record_price(state, product, price, ts):
+    h = state["hist"].get(product["key"])
+    if h is None or price < h["min"] or ts - h["ts"] > 120 * 86400:
+        state["hist"][product["key"]] = {"min": round(price, 2), "ts": ts, "name": product["name"][:60]}
+
+
+# ----------------------------------------------------------------------------- wiadomość
+def _ago(ts):
+    d = (now_ts() - ts) // 86400
+    return "dziś" if d < 1 else f"{d} dni temu"
+
+
+def format_alert(a, cat):
+    e = html.escape
+    p = a["product"]
+    head = {"error": "🚨 <b>MOŻLIWY BŁĄD CENOWY</b>", "nocomp": "🧪 <b>Okazja bez wyceny</b>"}.get(
+        a["kind_alert"], "🔥 <b>Mocna perełka</b>" if a["loud"] else "💎 <b>Perełka</b>")
+    lines = [f"{cat.EMOJI} {head}", f"<b>{e(a['info'].get('name') or p['name'])}</b>"]
+    if fold(a["title"])[:40] not in fold(a['info'].get('name') or p['name']):
+        lines.append(f"<i>{e(a['title'][:110])}</i>")
+    src = f"🏪 {e(a['shop'])}" + (f" · {e(a['src'])}" if a["src"] != a["shop"] else "")
+    if a.get("temp") is not None:
+        src += f" · 🌡 {a['temp']}°"
+    lines.append(src)
+    price = f"💰 <b>{a['price_pln']:.0f} zł</b>" + (" + darmowa dostawa" if a["free_ship"] else f" + ~{a['ship']:.0f} zł dostawa")
+    if a.get("code"):
+        price += f" · kod: <code>{e(a['code'])}</code>"
+    lines.append(price)
+    if a.get("rrp"):
+        lines.append(f"🏷 Katalogowa {a['rrp']:.0f} zł ({e(a['rrp_src'] or '')}) → <b>−{a['disc'] * 100:.0f}%</b>")
+    est = a.get("est")
+    if a.get("sale"):
+        kind = "nowe" if est["new"] else "nowe+używane"
+        lines.append(f"📈 {est['src']} ({kind}, {est['n']} ofert): sprzedasz za ~{a['sale']:.0f} zł → "
+                     f"zysk <b>{a['profit']:.0f} zł</b> (ROI {a['roi'] * 100:.0f}%)")
+    else:
+        lines.append(f"⚠️ Za mało ofert na OLX/Vinted do wyceny ({est['n'] if est else 0}) – sprawdź ręcznie")
+    lines += [e(x) for x in a["info"].get("lines", [])]
+    if a.get("hist_min"):
+        if a["price_pln"] < a["hist_min"] - 1:
+            lines.append(f"📉 Najniższa cena, jaką widział skaner (poprzednio {a['hist_min']:.0f} zł, {_ago(a['hist_ts'])})")
+        else:
+            lines.append(f"📉 Widziane już za {a['hist_min']:.0f} zł ({_ago(a['hist_ts'])})")
+    for s in a.get("signals") or []:
+        lines.append("❗ " + e(s))
+    return "\n".join(lines)
+
+
+def buttons_for(a, aid, feedback):
+    q = a["product"]["query"]
+    rows = [[("🛒 Otwórz okazję", a["url"])], [("🔎 OLX", core.olx_url(q)), ("🔎 Vinted", core.vinted_url(q))]]
+    if feedback:
+        rows.append(core.feedback_buttons(aid))
+    return rows
+
+
+def format_general(d, cat):
+    e = html.escape
+    info = [x for x in (f"~{d['price_pln']:.0f} zł" if d["price_pln"] else None, f"🌡 {d['temp']}°" if d["temp"] is not None else None,
+                        f"−{d['pct']}%" if d["pct"] else None, f"kod: <code>{e(d['code'])}</code>" if d["code"] else None) if x]
+    head = "🚨 <b>MOŻLIWY BŁĄD CENOWY</b>" if d["is_err"] else "📢 <b>Promocja</b>"
+    return f"{cat.EMOJI} {head} · {e(d['src'])}\n<b>{e(d['title'][:160])}</b>" + ("\n" + " · ".join(info) if info else "")
+
+
+# ----------------------------------------------------------------------------- przebieg
+def run(args, full=True):
+    cfg = load_cfg()
+    cat = importlib.import_module(cfg["category"])
+    state = load_state(args.state)
+    rates = core.get_rates(cfg, state)
+    ts = now_ts()
+    dry = args.dry_run
+    feedback = os.environ.get("FEEDBACK", "1") == "1"
+    if feedback and not dry:
+        core.poll_feedback(state)
+    comps = core.Comps(cfg, state, None if full else cfg["comps"].get("light_lookups", 12))
+    stats = {"feeds_ok": 0, "feeds_fail": []}
+    deals = collect(cfg, state, rates, full, ts, stats)
+    funnel = {"nowe_wpisy": len(deals)}
+    alerts, general = [], []
+    for d in deals:
+        product = cat.match(d, cfg)
+        if not product:
+            if cat.is_general(d, cfg):
+                general.append(d)
+            continue
+        funnel["rozpoznane"] = funnel.get("rozpoznane", 0) + 1
+        a = evaluate(d, product, cat, comps, cfg, state, rates, funnel)
+        if d["price_pln"]:
+            record_price(state, product, d["price_pln"], ts)
+        if a:
+            alerts.append(a)
+    near = sorted(funnel.pop("_near", []), reverse=True)[:5]
+    alerts.sort(key=lambda a: (a["kind_alert"] != "error", -(a["profit"] or 0)))
+    sent = 0
+    for a in alerts[:cfg.get("max_alerts_per_run", 12)]:
+        aid = core.alert_id(a["key"])
+        if notify(format_alert(a, cat), photo=a["info"].get("image") or a.get("image"), buttons=buttons_for(a, aid, feedback),
+                  dry=dry, silent=not a["loud"]):
+            state["sent"][a["product"]["key"]] = {"price": a["price_pln"], "ts": ts}
+            state["alog"][aid] = {"ts": ts, "name": a["product"]["name"][:60], "price": round(a["price_pln"]),
+                                  "profit": round(a["profit"]) if a["profit"] is not None else None, "fb": None}
+            sent += 1
+    for d in general[:cfg.get("max_general_per_run", 4)]:
+        if notify(format_general(d, cat), buttons=[[("🔗 Otwórz", d["url"])]], dry=dry, silent=not d["is_err"]):
+            sent += 1
+    print(f"[{'pełny' if full else 'lekki'}] Lejek:", ", ".join(f"{k}={v}" for k, v in funnel.items()),
+          f"| alerty: {sent} | wycena: {comps.status_text()}")
+    if near:
+        print("Prawie (zysk, produkt, cena):", near)
+
+    # sprzątanie i raport dzienny
+    state["seen"] = {k: v for k, v in state["seen"].items() if ts - v < 14 * 86400}
+    state["sent"] = {k: v for k, v in state["sent"].items() if ts - v["ts"] < 30 * 86400}
+    state["alog"] = {k: v for k, v in state["alog"].items() if ts - v["ts"] < 30 * 86400}
+    state["ccache"] = {k: v for k, v in state.get("ccache", {}).items() if ts - v["ts"] < 7 * 86400}
+    state["shop_last"] = {k: v for k, v in state.get("shop_last", {}).items() if ts - v[1] < 30 * 86400}
+    dd = state["daily"]
+    dd["alerts"] = dd.get("alerts", 0) + sent
+    dd["scans"] = dd.get("scans", 0) + 1
+    for k, v in funnel.items():
+        dd[k] = dd.get(k, 0) + v
+    if near:
+        state["near"] = (near + state["near"])[:5]
+    day = today()
+    if full and state.get("last_summary") != day and datetime.now(timezone.utc).hour >= 6 and not args.no_summary:
+        notify(daily_report(cfg, cat, state, stats, comps), dry=dry, silent=True)
+        state["last_summary"] = day
+        state["daily"], state["near"] = {}, []
+        state["cstats"] = {}
+    if not args.no_save:
+        core.save_json(args.state, state)
+    return {"alerts": alerts, "general": general, "sent": sent, "state": state, "funnel": funnel}
+
+
+def daily_report(cfg, cat, state, stats, comps):
+    d = state["daily"]
+    recs = list(state["alog"].values())
+    up, down = sum(r.get("fb") == "+" for r in recs), sum(r.get("fb") == "-" for r in recs)
+    lines = [f"📊 <b>{html.escape(cat.NAME)} – raport dzienny</b>",
+             f"Skanów: {d.get('scans', 0)}, nowych wpisów: {d.get('nowe_wpisy', 0)}, rozpoznanych produktów: {d.get('rozpoznane', 0)}, "
+             f"alertów: {d.get('alerts', 0)}",
+             f"Odpadło: zysk za mały {d.get('zysk_za_maly', 0)}, bez wyceny {d.get('bez_wyceny', 0)}, "
+             f"poza przedziałem {cfg['min_price_pln']}–{cfg['max_price_pln']} zł {d.get('poza_przedzialem_cen', 0)}, "
+             f"już wysłane {d.get('juz_wyslane', 0)}",
+             f"Źródła okazji ok: {stats['feeds_ok']}/{len(cfg.get('feeds', []))}"
+             + (f" (nie działa: {', '.join(stats['feeds_fail'])})" if stats["feeds_fail"] else ""),
+             f"Wycena: {comps.status_text()}"]
+    lines += cat.status_lines(state, cfg)
+    if up + down:
+        lines.append(f"Oceny (30 dni): 👍 {up} / 👎 {down} – trafność {up / (up + down) * 100:.0f}%")
+    if state.get("near"):
+        lines.append("🔎 Prawie: " + "; ".join(f"{html.escape(n[1])} za {n[2]} zł (zysk {n[0]} zł)" for n in state["near"][:3]))
+    bad = [dom for dom, i in state["shops"].items() if i.get("fails", 0) >= 3]
+    if bad:
+        lines.append("⚠️ Sklepy nie odpowiadają: " + ", ".join(bad[:8]))
+    return "\n".join(lines)
+
+
+def loop(args):
+    start, head, n, last_err = time.time(), core.git_out("rev-parse", "HEAD"), 0, {}
+    every = max(1, args.full_every)
+    while True:
+        t0 = time.time()
+        n += 1
+        full = (n - 1) % every == 0
+        res = None
+        try:
+            res = run(args, full=full)
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            sig = repr(exc)[:120]
+            if last_err.get(sig, 0) < time.time() - 3600:
+                last_err[sig] = time.time()
+                notify(f"⚠️ <b>Błąd skanera</b>: {html.escape(sig)}", dry=args.dry_run, silent=True)
+        print(f"Iteracja {n} ({'pełna' if full else 'lekka'}) trwała {time.time() - t0:.0f} s")
+        if os.environ.get("GITHUB_ACTIONS") and not args.no_save and (full or (res and res.get("sent"))):
+            print("stan zapisany" if core.push_state(args.state) else "UWAGA: nie udało się zapisać stanu")
+        if time.time() - start + args.interval * 60 + 180 > args.max_minutes * 60:
+            return n
+        if core.code_changed(head):
+            print("Nowy kod na main – kończę pętlę.")
+            return n
+        time.sleep(max(60, args.interval * 60 - (time.time() - t0)))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--state", default=str(ROOT / "state.json"))
+    ap.add_argument("--dry-run", action="store_true", help="nie wysyłaj na Telegram, tylko wypisz")
+    ap.add_argument("--no-save", action="store_true")
+    ap.add_argument("--no-summary", action="store_true")
+    ap.add_argument("--loop", action="store_true")
+    ap.add_argument("--interval", type=float, default=5)
+    ap.add_argument("--full-every", type=int, default=3)
+    ap.add_argument("--max-minutes", type=float, default=335)
+    ap.add_argument("--get-chat-id", action="store_true")
+    ap.add_argument("--test-telegram", action="store_true")
+    args = ap.parse_args()
+    if args.get_chat_id:
+        return core.get_chat_id()
+    if args.test_telegram:
+        cat = importlib.import_module(load_cfg()["category"])
+        sys.exit(0 if notify(f"✅ {cat.NAME}: połączenie z Telegramem działa.") else 1)
+    if args.loop:
+        loop(args)
+    else:
+        run(args)
+
+
+if __name__ == "__main__":
+    main()

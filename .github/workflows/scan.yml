@@ -1,0 +1,65 @@
+name: Skan okazji
+
+# Jedno uruchomienie trwa ~5,5 h: co 5 min nowe wpisy z portali okazji, co 15 min także sklepy.
+# Na końcu samo uruchamia następne. Harmonogram co 2 h to zapas, gdyby łańcuch się urwał.
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      tryb:
+        description: "Co zrobić"
+        type: choice
+        options: [skan, test_telegram, pokaz_chat_id]
+        default: skan
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ${{ (inputs.tryb == 'skan' || inputs.tryb == '') && 'skan' || 'narzedzia' }}
+  cancel-in-progress: false
+
+env:
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  FEEDBACK: ${{ vars.FEEDBACK || '1' }}
+  BRICKSET_API_KEY: ${{ secrets.BRICKSET_API_KEY }}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Pokaż chat_id (napisz najpierw coś do bota albo /start w grupie)
+        if: ${{ inputs.tryb == 'pokaz_chat_id' }}
+        run: python skaner.py --get-chat-id
+
+      - name: Test Telegrama
+        if: ${{ inputs.tryb == 'test_telegram' }}
+        run: python skaner.py --test-telegram
+
+      - name: Przywróć stan z gałęzi "state"
+        if: ${{ inputs.tryb == 'skan' || inputs.tryb == '' }}
+        run: git fetch origin state:state 2>/dev/null && git show state:state.json > state.json || echo '{}' > state.json
+
+      - name: Skan w pętli (co 5 min, do ~5,5 h)
+        if: ${{ inputs.tryb == 'skan' || inputs.tryb == '' }}
+        run: python -u skaner.py --loop --interval 5 --full-every 3 --max-minutes 335
+
+      - name: Uruchom następną pętlę
+        if: ${{ !cancelled() && (inputs.tryb == 'skan' || inputs.tryb == '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run scan.yml --ref main
+
