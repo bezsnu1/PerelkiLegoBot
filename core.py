@@ -441,11 +441,17 @@ class Comps:
             return None
         self.calls += 1
         got, ok = [], False
-        for fn in (self.fetch_olx, self.fetch_vinted):
+        streak = self.__dict__.setdefault("streak", {"olx": 0, "vinted": 0})
+        for src, fn in (("olx", self.fetch_olx), ("vinted", self.fetch_vinted)):
+            if streak[src] >= 2:                         # źródło blokuje nas w tym skanie – nie męczymy go dalej
+                continue
             res = fn(query)
-            if res is not None:
-                ok = True
-                got += res
+            if res is None:
+                streak[src] += 1
+                continue
+            streak[src] = 0
+            ok = True
+            got += res
         if not ok:
             return None
         cache[query.lower()] = {"ts": now_ts(), "items": got}

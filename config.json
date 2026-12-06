@@ -139,33 +139,18 @@
   },
   "feeds": [
     {
-      "name": "Pepper LEGO",
-      "urls": [
-        "https://www.pepper.pl/rss/grupa/lego",
-        "https://www.pepper.pl/rss/szukaj?q=lego",
-        "https://www.pepper.pl/rss/search?q=lego"
-      ]
-    },
-    {
       "name": "Pepper nowe",
       "url": "https://www.pepper.pl/rss/nowe"
     },
     {
-      "name": "Pepper błąd cenowy",
-      "urls": [
-        "https://www.pepper.pl/rss/tag/blad-cenowy",
-        "https://www.pepper.pl/rss/szukaj?q=b%C5%82%C4%85d+cenowy",
-        "https://www.pepper.pl/rss/search?q=b%C5%82%C4%85d+cenowy"
-      ]
+      "name": "Pepper gorące",
+      "url": "https://www.pepper.pl/rss/hot"
     },
     {
       "name": "mydealz LEGO",
       "currency": "EUR",
       "region": "EU",
-      "urls": [
-        "https://www.mydealz.de/rss/gruppe/lego",
-        "https://www.mydealz.de/rss/search?q=lego"
-      ]
+      "url": "https://www.mydealz.de/rss/gruppe/lego"
     }
   ]
 }

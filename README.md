@@ -20,8 +20,23 @@ Zarejestruj się na brickset.com → *Account → API key* (klucz przychodzi mai
 Daje: nazwę i zdjęcie zestawu, **cenę katalogową** (LEGO.com DE w € przeliczoną na zł), liczbę elementów i **datę wycofania z produkcji**.
 Bez klucza skaner działa, ale cenę katalogową bierze tylko z treści okazji („było …"). Limit: 80 zapytań dziennie, wynik pamiętany 30 dni.
 
+## Wycena z OLX/Vinted – skan z Twojego komputera (zalecane)
+OLX i Vinted blokują serwery GitHuba (adresy centrów danych), więc na `ubuntu-latest` alerty przychodzą jako 🧪 *bez wyceny*.
+Z domowego łącza działają normalnie. GitHub pozwala uruchamiać workflow na własnym komputerze (*self-hosted runner*, za darmo):
+
+1. Komputer, który może chodzić stale (PC, stary laptop, Raspberry Pi). Na Windows zainstaluj **Git for Windows** (daje `bash`).
+2. W repo: **Settings → Actions → Runners → New self-hosted runner** → wybierz system i wykonaj po kolei pokazane polecenia
+   (pobranie, `config` z tokenem). Na Windows przy pytaniu *run as service* odpowiedz **Y** – runner wstanie sam po restarcie.
+   Na Linux/Raspberry Pi po `config.sh` uruchom `sudo ./svc.sh install && sudo ./svc.sh start`.
+3. W repo: **Settings → Secrets and variables → Actions → Variables → New repository variable**: `RUNNER` = `self-hosted`.
+4. **Actions → Skan okazji → Run workflow → tryb: diagnoza** – w logu przy „Wycena" powinny być liczby ogłoszeń zamiast „BŁĄD".
+
+Runner rejestruje się osobno dla każdego repo (dwa repo = dwa runnery, mogą być na tym samym komputerze w osobnych folderach).
+Gdy komputer jest wyłączony, skany czekają w kolejce. Żeby wrócić na serwery GitHuba (bez wyceny), usuń zmienną `RUNNER`.
+Workflow uruchamia się tylko z harmonogramu i ręcznie (nie z pull requestów), więc obcy kod nie trafi na Twój komputer.
+
 ## Jak szuka (LEGO)
-1. **Źródła okazji** (`feeds` w `config.json`): Pepper – grupa LEGO, wszystkie nowe okazje (co 5 min, więc nic nie ucieka), błędy cenowe,
+1. **Źródła okazji** (`feeds` w `config.json`): Pepper – wszystkie nowe i gorące okazje (co 5 min, więc nic nie ucieka; błędy cenowe wyłapywane po słowach-kluczach),
    oraz mydealz LEGO (Amazon.de i inne sklepy z DE często wysyłają do PL; doliczana jest dostawa z UE ~35 zł).
    Opcjonalnie sklepy na Shopify/WooCommerce w `shops.json` (np. `[{"domain": "sklep.pl", "currency": "PLN"}]`, dla Woo dodaj `"type": "woo"`).
 2. **Rozpoznanie zestawu po numerze** (np. 42151, 75367, 10316) – to identyfikator 1:1, więc wycena jest dokładna.

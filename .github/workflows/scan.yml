@@ -27,9 +27,15 @@ env:
   FEEDBACK: ${{ vars.FEEDBACK || '1' }}
   BRICKSET_API_KEY: ${{ secrets.BRICKSET_API_KEY }}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   scan:
-    runs-on: ubuntu-latest
+    # Domyślnie serwery GitHuba (OLX/Vinted je blokują – brak wyceny). Po zainstalowaniu runnera u siebie
+    # ustaw zmienną repo RUNNER = self-hosted, a skan pójdzie z Twojego łącza i wycena z OLX/Vinted zadziała.
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +43,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
       - run: pip install -r requirements.txt
 
@@ -65,5 +70,7 @@ jobs:
         if: ${{ !cancelled() && (inputs.tryb == 'skan' || inputs.tryb == '') }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run scan.yml --ref main
+        run: >
+          curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json"
+          "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/scan.yml/dispatches" -d '{"ref":"main"}'
 

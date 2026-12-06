@@ -38,7 +38,7 @@ BRICK = {"status": "success", "sets": [{"name": "Bugatti Bolide", "theme": "Tech
 class TestLegoRun(unittest.TestCase):
     def harness(self, feed_items, olx_data=OLX_OK, brick=BRICK):
         return Harness("config.json", [
-            ("pepper.pl/rss/grupa/lego", lambda p: Resp(None, 200, rss(feed_items))),
+            ("pepper.pl/rss/nowe", lambda p: Resp(None, 200, rss(feed_items))),
             ("olx.pl/api", lambda p: Resp(olx_data)),
             ("vinted.pl/api", lambda p: Resp(vinted([]))),
             ("vinted.pl/", lambda p: Resp(None, 200, "<html>")),
