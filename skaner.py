@@ -115,7 +115,9 @@ def evaluate(deal, product, cat, comps, cfg, state, rates, funnel):
     elif profit is not None and profit >= mp and roi >= mr:
         a["kind_alert"] = "deal"
     elif sale is None and disc >= t.get("nocomp_min_discount", 0.45) and (info.get("retiring") or not t.get("nocomp_only_retiring")):
-        a["kind_alert"] = "nocomp"                         # bez wyceny tylko pewniaki (np. wycofane LEGO mocno poniżej katalogowej)
+        a["kind_alert"] = "nocomp"                         # brak wyceny automatycznej: próg opłacalności do sprawdzenia w 5 s
+        need = max(landed + mp, landed * (1 + mr)) + cfg.get("sale_cost_pln", 3)
+        a["breakeven"], a["target_profit"] = need / (1 - cfg.get("sale_fee_pct", 0)), mp
     else:
         key = "zysk_za_maly" if sale else "bez_wyceny"
         funnel[key] = funnel.get(key, 0) + 1
@@ -141,7 +143,7 @@ def _ago(ts):
 def format_alert(a, cat):
     e = html.escape
     p = a["product"]
-    head = {"error": "🚨 <b>MOŻLIWY BŁĄD CENOWY</b>", "nocomp": "🧪 <b>Okazja bez wyceny</b>"}.get(
+    head = {"error": "🚨 <b>MOŻLIWY BŁĄD CENOWY</b>", "nocomp": "🎯 <b>Do sprawdzenia (5 s)</b>"}.get(
         a["kind_alert"], "🔥 <b>Mocna perełka</b>" if a["loud"] else "💎 <b>Perełka</b>")
     lines = [f"{cat.EMOJI} {head}", f"<b>{e(a['info'].get('name') or p['name'])}</b>"]
     if fold(a["title"])[:40] not in fold(a['info'].get('name') or p['name']):
@@ -161,8 +163,11 @@ def format_alert(a, cat):
         kind = "nowe" if est["new"] else "nowe+używane"
         lines.append(f"📈 {est['src']} ({kind}, {est['n']} ofert): sprzedasz za ~{a['sale']:.0f} zł → "
                      f"zysk <b>{a['profit']:.0f} zł</b> (ROI {a['roi'] * 100:.0f}%)")
+    elif a.get("breakeven"):
+        lines.append(f"🎯 Kupuj, jeśli najtańsze <b>nowe</b> na OLX/Vinted są ≥ <b>{a['breakeven']:.0f} zł</b> "
+                     f"(wtedy zysk ≥ {a['target_profit']:.0f} zł) – przyciski niżej pokazują je od najtańszych")
     else:
-        lines.append(f"⚠️ Za mało ofert na OLX/Vinted do wyceny ({est['n'] if est else 0}) – sprawdź ręcznie")
+        lines.append("⚠️ Brak wyceny z OLX/Vinted – sprawdź ręcznie")
     lines += [e(x) for x in a["info"].get("lines", [])]
     if a.get("hist_min"):
         if a["price_pln"] < a["hist_min"] - 1:
@@ -176,7 +181,8 @@ def format_alert(a, cat):
 
 def buttons_for(a, aid, feedback):
     q = a["product"]["query"]
-    rows = [[("🛒 Otwórz okazję", a["url"])], [("🔎 OLX", core.olx_url(q)), ("🔎 Vinted", core.vinted_url(q))]]
+    rows = [[("🛒 Otwórz okazję", a["url"])],
+            [("🔎 OLX: nowe od najtańszych", core.olx_url(q, True)), ("🔎 Vinted: nowe", core.vinted_url(q, True))]]
     if feedback:
         rows.append(core.feedback_buttons(aid))
     return rows

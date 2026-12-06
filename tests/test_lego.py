@@ -83,17 +83,19 @@ class TestLegoRun(unittest.TestCase):
         self.assertFalse(h.sent[0]["silent"])
         self.assertIn("BŁĄD CENOWY", h.sent[0]["text"])
 
-    def test_no_valuation_only_retiring_sets(self):
+    def test_no_valuation_gives_breakeven(self):
         cur = {"status": "success", "sets": [{"name": "Stitch", "LEGOCom": {"DE": {"retailPrice": 64.99,
                                                "dateLastAvailable": "2030-07-01T00:00:00Z"}}}]}
         h = self.harness([("LEGO 43249 Stitch za 129 zł", "https://p/s", None, "")], olx_data=olx([]), brick=cur)
-        h.run(env={"BRICKSET_API_KEY": "x"})
-        self.assertEqual(h.sent, [])                      # -55% od katalogowej, ale bez wyceny i niewycofywany → cisza
-        h2 = self.harness([("LEGO 42151 Bugatti za 99 zł", "https://p/b", None, "")], olx_data=olx([]))
-        h2.run(env={"BRICKSET_API_KEY": "x"})
-        self.assertEqual(len(h2.sent), 1)                 # wycofany i −53% → warto sprawdzić ręcznie
-        self.assertIn("bez wyceny", h2.sent[0]["text"])
-
+        res = h.run(env={"BRICKSET_API_KEY": "x"})
+        self.assertEqual(len(h.sent), 1)
+        a = res["alerts"][0]
+        self.assertEqual(a["kind_alert"], "nocomp")
+        self.assertAlmostEqual(a["breakeven"], (129 + 12 + 30 + 3) / 0.97, places=0)   # 129 zł + dostawa PL 12 zł + zysk 30 zł
+        self.assertIn("Kupuj, jeśli najtańsze", h.sent[0]["text"])
+        self.assertTrue(h.sent[0]["silent"])
+        urls = [u for row in h.sent[0]["buttons"] for _, u in row]
+        self.assertTrue(any("filter_enum_state" in u and "price%3Aasc" in u for u in urls))
 
 if __name__ == "__main__":
     unittest.main()

@@ -719,9 +719,11 @@ def diagnose(cfg):
         print("Brickset: brak klucza w tym repo")
 
 
-def olx_url(query):
-    return "https://www.olx.pl/oferty/q-" + quote(re.sub(r"\s+", "-", query.strip())) + "/"
+def olx_url(query, new_cheapest=False):
+    u = "https://www.olx.pl/oferty/q-" + quote(re.sub(r"\s+", "-", query.strip())) + "/"
+    return u + "?search%5Bfilter_enum_state%5D%5B0%5D=new&search%5Border%5D=filter_float_price%3Aasc" if new_cheapest else u
 
 
-def vinted_url(query):
-    return "https://www.vinted.pl/catalog?search_text=" + quote(query)
+def vinted_url(query, new_cheapest=False):
+    u = "https://www.vinted.pl/catalog?search_text=" + quote(query)
+    return u + "&status_ids[]=6&status_ids[]=1&order=price_low_to_high" if new_cheapest else u
