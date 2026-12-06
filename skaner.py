@@ -345,6 +345,27 @@ def daily_report(cfg, cat, state, stats, comps, title="raport dzienny"):
     return "\n".join(lines)
 
 
+def diagnose_ai(cfg):
+    """Próbna wycena przez Gemini (pokazuje surową odpowiedź, źródła i wyliczoną cenę sprzedaży)."""
+    import json
+    print("=== AI ===")
+    g = ai_mod.Gemini(dict(cfg, ai=dict(cfg.get("ai", {}), min_gap_s=0)), {})
+    if not g.enabled:
+        print(g.status_text())
+        return
+    cat = importlib.import_module(cfg["category"])
+    title, price = ("LEGO Technic 42151 Bugatti Bolide za 99 zł", 99.0) if cfg["category"] == "lego" else \
+                   ("Głośnik JBL Flip 6 za 299 zł", 299.0)
+    d = {"title": title, "desc": "", "kind": "rss", "is_err": False, "temp": None, "pct": None, "price_pln": price}
+    product = cat.match(d, cfg)
+    data, sources = g.ask(ai_mod.SYSTEM_PRICE, ai_mod.PROMPT_PRICE.format(name=product["name"], query=product["query"],
+                                                                         price=price, extra=""))
+    print("odpowiedź:", json.dumps(data, ensure_ascii=False))
+    print("źródła:", sources[:6])
+    print("wycena skanera:", g.estimate(data, sources, price))
+    print(g.status_text())
+
+
 def loop(args):
     start, head, n, last_err = time.time(), core.git_out("rev-parse", "HEAD"), 0, {}
     every = max(1, args.full_every)
@@ -388,7 +409,9 @@ def main():
     ap.add_argument("--diagnoza", action="store_true", help="sprawdź, które adresy źródeł działają")
     args = ap.parse_args()
     if args.diagnoza:
-        return core.diagnose(load_cfg())
+        cfg = load_cfg()
+        core.diagnose(cfg)
+        return diagnose_ai(cfg)
     if args.get_chat_id:
         sys.exit(0 if core.get_chat_id() else 1)
     if args.test_telegram:
