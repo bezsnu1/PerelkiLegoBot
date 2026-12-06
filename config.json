@@ -151,7 +151,36 @@
       "name": "mydealz LEGO",
       "currency": "EUR",
       "region": "EU",
-      "url": "https://www.mydealz.de/rss/gruppe/lego"
+      "url": "https://www.mydealz.de/rss/gruppe/lego",
+      "exclude": [
+        "lokal",
+        "filiale",
+        "offline",
+        "in-store",
+        "instore",
+        "vor ort",
+        "marktkauf",
+        "smartshopper",
+        "payback",
+        "edeka",
+        "rewe",
+        "kaufland",
+        "penny",
+        "aldi",
+        "globus",
+        "wero",
+        "nur fur",
+        "nur mit app",
+        "mit app",
+        "abholung",
+        "click & collect",
+        "click and collect",
+        "ebay kleinanzeigen",
+        "kleinanzeigen",
+        "otto up",
+        "versand nur",
+        "nur innerhalb deutschland"
+      ]
     }
   ],
   "ai": {

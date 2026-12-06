@@ -53,7 +53,11 @@ def collect(cfg, state, rates, full, ts, stats):
             if not it["link"] or it["link"] in state["seen"]:
                 continue
             state["seen"][it["link"]] = ts
-            deals.append(core.rss_deal(it, feed, rates, cfg))
+            d = core.rss_deal(it, feed, rates, cfg)
+            bad = core.word_re(feed.get("exclude", []))
+            if bad and bad.search(core.fold(f"{d['title']} {d['shop']} {d['desc'][:200]}")):
+                continue                                   # np. promocja tylko w sklepie stacjonarnym w DE
+            deals.append(d)
     if full:
         shops = core.load_json(ROOT / "shops.json", [])
         res = core.parallel_map(lambda s: core.shop_products(s, cfg.get("shop_max_pages", 4)), shops, workers=6)

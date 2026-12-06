@@ -96,6 +96,15 @@ class TestLegoRun(unittest.TestCase):
         self.assertTrue(h.sent[0]["silent"])
         urls = [u for row in h.sent[0]["buttons"] for _, u in row]
         self.assertTrue(any("filter_enum_state" in u and "price%3Aasc" in u for u in urls))
+    def test_mydealz_local_store_deals_skipped(self):
+        h = Harness("config.json", [
+            ("mydealz.de/rss/gruppe/lego", lambda p: Resp(None, 200, rss([
+                ("[Marktkauf] LEGO 42151 Bugatti 10% mit Smartshopper für 25€", "https://m/1", None, ""),
+                ("LEGO 42151 Bugatti für 20€ bei Amazon", "https://m/2", None, "")]))),
+            ("olx.pl/api", lambda p: Resp(OLX_OK)), ("vinted.pl", lambda p: Resp(None, 404, ""))])
+        res = h.run()
+        self.assertEqual(res["funnel"]["nowe_wpisy"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
