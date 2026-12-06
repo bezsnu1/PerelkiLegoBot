@@ -198,8 +198,9 @@ def run(args, full=True):
     if not dry and os.environ.get("TELEGRAM_BOT_TOKEN") and not os.environ.get("TELEGRAM_CHAT_ID"):
         for cid, who in core.answer_chat_ids(state):       # jeszcze bez chat_id: bot odpisuje go na Telegramie
             print(f"chat_id: {cid} | {who}")
-    elif feedback and not dry:
-        core.poll_feedback(state)
+    want_report = False
+    if feedback and not dry and os.environ.get("TELEGRAM_CHAT_ID"):
+        want_report = core.poll_feedback(state)[1]
     comps = core.Comps(cfg, state, None if full else cfg["comps"].get("light_lookups", 12))
     stats = {"feeds_ok": 0, "feeds_fail": []}
     deals = collect(cfg, state, rates, full, ts, stats)
@@ -250,7 +251,13 @@ def run(args, full=True):
     if near:
         state["near"] = (near + state["near"])[:5]
     day = today()
-    if full and state.get("last_summary") != day and datetime.now(timezone.utc).hour >= 6 and not args.no_summary:
+    if not args.no_summary and (want_report or (full and not state.get("first_report"))):
+        title = "raport na żądanie" if want_report else "pierwszy raport po starcie"
+        notify(daily_report(cfg, cat, state, stats, comps, title), dry=dry, silent=True)
+        if not state.get("first_report"):
+            state["last_summary"] = day                    # dzienny przyjdzie dopiero jutro rano
+        state["first_report"] = ts                         # na żądanie / start: liczniki dnia zostają
+    elif full and state.get("last_summary") != day and datetime.now(timezone.utc).hour >= 6 and not args.no_summary:
         notify(daily_report(cfg, cat, state, stats, comps), dry=dry, silent=True)
         state["last_summary"] = day
         state["daily"], state["near"] = {}, []
@@ -260,11 +267,11 @@ def run(args, full=True):
     return {"alerts": alerts, "general": general, "sent": sent, "state": state, "funnel": funnel}
 
 
-def daily_report(cfg, cat, state, stats, comps):
+def daily_report(cfg, cat, state, stats, comps, title="raport dzienny"):
     d = state["daily"]
     recs = list(state["alog"].values())
     up, down = sum(r.get("fb") == "+" for r in recs), sum(r.get("fb") == "-" for r in recs)
-    lines = [f"📊 <b>{html.escape(cat.NAME)} – raport dzienny</b>",
+    lines = [f"📊 <b>{html.escape(cat.NAME)} – {title}</b>",
              f"Skanów: {d.get('scans', 0)}, nowych wpisów: {d.get('nowe_wpisy', 0)}, rozpoznanych produktów: {d.get('rozpoznane', 0)}, "
              f"alertów: {d.get('alerts', 0)}",
              f"Odpadło: zysk za mały {d.get('zysk_za_maly', 0)}, bez wyceny {d.get('bez_wyceny', 0)}, "
@@ -278,6 +285,12 @@ def daily_report(cfg, cat, state, stats, comps):
         lines.append(f"Oceny (30 dni): 👍 {up} / 👎 {down} – trafność {up / (up + down) * 100:.0f}%")
     if state.get("near"):
         lines.append("🔎 Prawie: " + "; ".join(f"{html.escape(n[1])} za {n[2]} zł (zysk {n[0]} zł)" for n in state["near"][:3]))
+    last = sorted(recs, key=lambda r: -r["ts"])[:3]
+    if last:
+        lines.append("🕑 Ostatnie alerty: " + "; ".join(
+            f"{html.escape(r['name'])} za {r['price']} zł" + (f" (zysk {r['profit']} zł)" if r.get("profit") is not None else "")
+            for r in last))
+    lines.append("ℹ️ Napisz /raport, żeby dostać ten raport w dowolnej chwili (odpowiedź w ciągu ~5 min).")
     bad = [dom for dom, i in state["shops"].items() if i.get("fails", 0) >= 3]
     if bad:
         lines.append("⚠️ Sklepy nie odpowiadają: " + ", ".join(bad[:8]))

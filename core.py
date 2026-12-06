@@ -555,15 +555,22 @@ def feedback_buttons(aid):
 
 
 def poll_feedback(state):
-    """Oceny 👍/👎 kliknięte pod alertami (bot musi być używany tylko przez ten skaner)."""
+    """Oceny 👍/👎 pod alertami i komenda /raport (bot musi być używany tylko przez ten skaner).
+    Zwraca (liczba ocen, czy ktoś prosi o raport)."""
     r = tg_call("getUpdates", {"offset": state.get("tg_offset", 0), "timeout": 0, "allowed_updates": ["callback_query", "message"]})
     try:
         updates = r.json().get("result", []) if r is not None and r.status_code == 200 else []
     except ValueError:
-        return 0
-    n = 0
+        return 0, False
+    n, report = 0, False
+    my_chat = str(os.environ.get("TELEGRAM_CHAT_ID", ""))
     for u in updates:
         state["tg_offset"] = max(state.get("tg_offset", 0), int(u.get("update_id", 0)) + 1)
+        msg = u.get("message") or {}
+        if re.match(r"/(raport|report|status)(@\w+)?\b", str(msg.get("text", "")).strip(), re.I) \
+                and str((msg.get("chat") or {}).get("id")) == my_chat:
+            report = True
+            continue
         cq = u.get("callback_query") or {}
         m = re.fullmatch(r"fb:([+-]):([0-9a-f]{10})", str(cq.get("data", "")))
         if not m:
@@ -574,7 +581,7 @@ def poll_feedback(state):
             rec["fb"] = m.group(1)
             text, n = ("Zapisane 👍" if m.group(1) == "+" else "Zapisane 👎"), n + 1
         tg_call("answerCallbackQuery", {"callback_query_id": cq.get("id"), "text": text})
-    return n
+    return n, report
 
 
 def bot_name():

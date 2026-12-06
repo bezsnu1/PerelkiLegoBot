@@ -39,7 +39,7 @@ Nazwa, sklep i źródło (🌡 temperatura z Pepper), 💰 cena + dostawa i kod 
 📈 za ile realnie sprzedasz (ile ofert, nowe czy mieszane) → zysk i ROI, 📉 historia ceny, przyciski: okazja, OLX, Vinted, 👍/👎.
 🧪 *Okazja bez wyceny* = za mało ofert na OLX/Vinted, ale rabat ≥45% – sprawdź ręcznie.
 
-Raz dziennie raport: ile wpisów, ile rozpoznanych, co odpadło i dlaczego, czy działają źródła i wycena, trafność wg 👍/👎.
+Zaraz po pierwszym skanie przychodzi pierwszy raport, potem codziennie rano raport dzienny, a w dowolnej chwili możesz napisać w czacie **/raport** (odpowiedź w ciągu ~5 min). Raport: ile wpisów, ile rozpoznanych, co odpadło i dlaczego, czy działają źródła i wycena, trafność wg 👍/👎.
 
 ## Strojenie (`config.json`)
 - `min_price_pln` / `max_price_pln` – przedział cen zakupu (domyślnie 40–200 zł; błędy cenowe przechodzą zawsze),
