@@ -577,16 +577,54 @@ def poll_feedback(state):
     return n
 
 
+def bot_name():
+    r = tg_call("getMe", {})
+    try:
+        return "@" + r.json()["result"]["username"] if r is not None and r.status_code == 200 else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def answer_chat_ids(state=None):
+    """Brak TELEGRAM_CHAT_ID: bot odpisuje każdemu, kto do niego napisał, jego chat_id. Zwraca listę (id, nazwa)."""
+    offset = (state or {}).get("tg_offset", 0)
+    r = tg_call("getUpdates", {"offset": offset, "timeout": 0})
+    try:
+        updates = r.json().get("result", []) if r is not None and r.status_code == 200 else []
+    except ValueError:
+        updates = []
+    chats = {}
+    for u in updates:
+        if state is not None:
+            state["tg_offset"] = max(state.get("tg_offset", 0), int(u.get("update_id", 0)) + 1)
+        for k in ("message", "channel_post", "my_chat_member", "edited_message"):
+            chat = (u.get(k) or {}).get("chat") or {}
+            if chat.get("id") is not None:
+                chats[chat["id"]] = chat.get("title") or chat.get("first_name") or chat.get("username") or ""
+    for cid in chats:
+        tg_call("sendMessage", {"chat_id": cid, "parse_mode": "HTML",
+                                "text": f"👋 Twój chat_id: <code>{cid}</code>\nWpisz go w repo jako sekret TELEGRAM_CHAT_ID "
+                                        f"(Settings → Secrets and variables → Actions)."})
+    return list(chats.items())
+
+
 def get_chat_id():
-    r = tg_call("getUpdates", {})
-    if r is None or r.status_code != 200:
-        print("Nie udało się pobrać wiadomości. Sprawdź TELEGRAM_BOT_TOKEN.")
-        return
-    for u in r.json().get("result", []):
-        m = u.get("message") or u.get("my_chat_member") or {}
-        chat = m.get("chat") or {}
-        if chat:
-            print("chat_id:", chat["id"], "|", chat.get("title") or chat.get("first_name", ""))
+    if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        print("Brak sekretu TELEGRAM_BOT_TOKEN.")
+        return False
+    name = bot_name()
+    if not name:
+        print("Telegram nie przyjął tokenu – sprawdź TELEGRAM_BOT_TOKEN (skopiuj go jeszcze raz z @BotFather).")
+        return False
+    found = answer_chat_ids()
+    for cid, who in found:
+        print(f"chat_id: {cid} | {who}  (bot wysłał go też na Telegramie)")
+    if not found:
+        print(f"Bot {name} nie ma żadnych nowych wiadomości. Napisz do {name} na Telegramie /start "
+              f"(w grupie: /start@{name[1:]}) i uruchom ten tryb ponownie albo poczekaj ~5 min – "
+              f"działający skan sam odpisze Ci chat_id.\n"
+              f"Jeśli to ten sam bot co w innym skanerze, tamten zabiera mu wiadomości – załóż osobnego bota.")
+    return bool(found)
 
 
 # ----------------------------------------------------------------------------- stan na gałęzi `state`

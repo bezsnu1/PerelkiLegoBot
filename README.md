@@ -7,9 +7,11 @@ Skaner okazji na zestawy LEGO pod odsprzedaż na OLX/Vinted. Działa za darmo w 
    (nie tego od ciuchów) – wtedy działają przyciski 👍/👎 pod alertami. Jeśli wolisz wspólnego bota, dodaj w repo zmienną
    *Settings → Secrets and variables → Actions → Variables* `FEEDBACK` = `0` (alerty dojdą, ale bez przycisków ocen).
 2. **Czat**: napisz cokolwiek do bota (albo stwórz grupę, dodaj bota i napisz w niej `/start`).
-3. W repo: **Settings → Secrets and variables → Actions → New repository secret**: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` i (zalecane) `BRICKSET_API_KEY`.
-   Najpierw wpisz sam `TELEGRAM_BOT_TOKEN`, potem **Actions → Skan okazji → Run workflow → tryb: pokaz_chat_id** – w logu kroku
-   „Pokaż chat_id" znajdziesz `chat_id` (dla grupy jest ujemny, np. `-1001234567890`). Wpisz go jako `TELEGRAM_CHAT_ID`.
+3. W repo: **Settings → Secrets and variables → Actions → New repository secret** – wpisz `TELEGRAM_BOT_TOKEN`.
+   Potem **Actions → Skan okazji → Run workflow → tryb: pokaz_chat_id** – **bot odpisze Ci na Telegramie Twój `chat_id`**
+   (jest też w logu kroku „Pokaż chat_id"; dla grupy jest ujemny, np. `-1001234567890`). Działający skan robi to samo co ~5 min,
+   dopóki chat_id nie jest ustawiony. Wpisz go jako sekret `TELEGRAM_CHAT_ID`.
+   Jeśli bot nic nie odpisuje: napisz do niego jeszcze raz `/start` i sprawdź, czy to **nie jest ten sam bot co w innym skanerze**.
 4. **Run workflow → tryb: test_telegram** – powinna przyjść wiadomość testowa.
 5. **Run workflow → tryb: skan** (albo poczekaj na harmonogram). Od teraz działa samo.
 

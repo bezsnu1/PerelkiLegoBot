@@ -195,7 +195,10 @@ def run(args, full=True):
     ts = now_ts()
     dry = args.dry_run
     feedback = os.environ.get("FEEDBACK", "1") == "1"
-    if feedback and not dry:
+    if not dry and os.environ.get("TELEGRAM_BOT_TOKEN") and not os.environ.get("TELEGRAM_CHAT_ID"):
+        for cid, who in core.answer_chat_ids(state):       # jeszcze bez chat_id: bot odpisuje go na Telegramie
+            print(f"chat_id: {cid} | {who}")
+    elif feedback and not dry:
         core.poll_feedback(state)
     comps = core.Comps(cfg, state, None if full else cfg["comps"].get("light_lookups", 12))
     stats = {"feeds_ok": 0, "feeds_fail": []}
@@ -323,8 +326,12 @@ def main():
     ap.add_argument("--test-telegram", action="store_true")
     args = ap.parse_args()
     if args.get_chat_id:
-        return core.get_chat_id()
+        sys.exit(0 if core.get_chat_id() else 1)
     if args.test_telegram:
+        missing = [k for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID") if not os.environ.get(k)]
+        if missing:
+            print("Brak sekretów:", ", ".join(missing))
+            sys.exit(1)
         cat = importlib.import_module(load_cfg()["category"])
         sys.exit(0 if notify(f"✅ {cat.NAME}: połączenie z Telegramem działa.") else 1)
     if args.loop:

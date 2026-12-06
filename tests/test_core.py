@@ -1,5 +1,5 @@
 import unittest
-from helpers import core, rss
+from helpers import core, rss, Resp
 
 
 class TestCore(unittest.TestCase):
@@ -57,6 +57,22 @@ class TestCore(unittest.TestCase):
         with __import__("unittest").mock.patch.object(core, "http_get", lambda *a, **k: None):
             self.assertIsNone(c.estimate({"query": "x", "must": []}))
         self.assertEqual(st["cstats"]["olx"]["err"], 1)
+
+    def test_answer_chat_ids(self):
+        calls = []
+        def fake(method, payload):
+            calls.append((method, payload))
+            if method == "getUpdates":
+                return Resp({"result": [{"update_id": 7, "message": {"chat": {"id": -100123, "title": "Perełki"}}},
+                                        {"update_id": 8, "message": {"chat": {"id": -100123, "title": "Perełki"}}}]})
+            return Resp({"ok": True})
+        st = {}
+        with __import__("unittest").mock.patch.object(core, "tg_call", fake):
+            self.assertEqual(core.answer_chat_ids(st), [(-100123, "Perełki")])
+        self.assertEqual(st["tg_offset"], 9)
+        sends = [p for m, p in calls if m == "sendMessage"]
+        self.assertEqual(len(sends), 1)
+        self.assertIn("-100123", sends[0]["text"])
 
 
 if __name__ == "__main__":
