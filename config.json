@@ -6,7 +6,7 @@
     "USD": 4.0
   },
   "min_price_pln": 40,
-  "max_price_pln": 200,
+  "max_price_pln": 300,
   "max_alerts_per_run": 12,
   "max_general_per_run": 4,
   "resend_days": 10,
@@ -33,7 +33,7 @@
     "min_profit_pln": 30,
     "min_roi": 0.2,
     "loud_profit_pln": 80,
-    "nocomp_min_discount": 0.45,
+    "nocomp_min_discount": 0.35,
     "retiring_factor": 0.7,
     "nocomp_only_retiring": false
   },
