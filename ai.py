@@ -153,6 +153,12 @@ class Gemini:
                 self.st["err"] += 1
                 self.st["last"] = "conn"
                 return None, []
+            if r.status_code != 200:
+                try:
+                    msg = str(r.json().get("error", {}).get("message", ""))[:200]
+                except ValueError:
+                    msg = (r.text or "")[:200]
+                self.__dict__.setdefault("tried", []).append((model, r.status_code, msg))
             if r.status_code in (404, 429):
                 self.st["last"] = r.status_code
                 continue                                    # model wycofany albo jego dzienny limit – następny z listy

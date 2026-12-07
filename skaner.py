@@ -365,6 +365,8 @@ def diagnose_ai(cfg):
     print("odpowiedź:", json.dumps(data, ensure_ascii=False))
     print("źródła:", sources[:6])
     print("wycena skanera:", g.estimate(data, sources, price))
+    for m, code, msg in getattr(g, "tried", []):
+        print(f"  model {m}: {code} {msg}")
     print(g.status_text())
 
 
