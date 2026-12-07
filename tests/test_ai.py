@@ -53,6 +53,25 @@ class TestGeminiCalls(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(st["ai"]["calls"], 1)
 
+    def test_discovers_models_when_names_changed(self):
+        calls = []
+        def post(url, **kw):
+            calls.append(url)
+            return gemini_reply({"ok": 2}) if "gemini-9-flash:" in url else Resp({"error": {}}, 404)
+        listing = Resp({"models": [
+            {"name": "models/gemini-9-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-9-flash", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-9-flash-image", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/text-embedding-9", "supportedGenerationMethods": ["embedContent"]}]})
+        st = {}
+        g = ai.Gemini({"ai": {"min_gap_s": 0, "models": ["old-model"]}}, st)
+        g.key = "k"
+        with mock.patch.object(ai.requests, "post", post), mock.patch.object(ai.requests, "get", lambda *a, **k: listing):
+            self.assertEqual(g.ask("s", "p")[0], {"ok": 2})
+        self.assertEqual(st["ai_models"]["m"], ["gemini-9-flash", "gemini-9-flash-lite"])
+        self.assertEqual(st["ai"]["calls"], 1)
+        self.assertEqual(st["ai"]["model"], "gemini-9-flash")
+
     def test_bad_key_stops(self):
         g = ai.Gemini({"ai": {"min_gap_s": 0}}, {})
         g.key = "k"

@@ -349,10 +349,12 @@ def diagnose_ai(cfg):
     """Próbna wycena przez Gemini (pokazuje surową odpowiedź, źródła i wyliczoną cenę sprzedaży)."""
     import json
     print("=== AI ===")
-    g = ai_mod.Gemini(dict(cfg, ai=dict(cfg.get("ai", {}), min_gap_s=0)), {})
+    st = {}
+    g = ai_mod.Gemini(dict(cfg, ai=dict(cfg.get("ai", {}), min_gap_s=0)), st)
     if not g.enabled:
         print(g.status_text())
         return
+    print("modele dostępne dla klucza:", g.models() if g.discover() else "nie udało się pobrać listy", )
     cat = importlib.import_module(cfg["category"])
     title, price = ("LEGO Technic 42151 Bugatti Bolide za 99 zł", 99.0) if cfg["category"] == "lego" else \
                    ("Głośnik JBL Flip 6 za 299 zł", 299.0)

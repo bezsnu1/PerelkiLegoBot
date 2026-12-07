@@ -141,8 +141,11 @@ class Gemini:
                 "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048}}
         if search:
             body["tools"] = [{"google_search": {}}]
-        for model in self.c.get("models", ["gemini-flash-latest", "gemini-2.5-flash",
-                                                "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]):
+        tried = set()
+        for model in self.models():
+            if model in tried:
+                continue
+            tried.add(model)
             try:
                 r = requests.post(API.format(model=model), json=body, timeout=90,
                                   headers={"x-goog-api-key": self.key, "Content-Type": "application/json"})
@@ -175,10 +178,52 @@ class Gemini:
                     sources.append(w.get("title") or w.get("uri"))
             self.st["model"] = model
             return extract_json(text), sources
+        if self.st.get("last") != 429 and not self._discovered_recently():
+            if self.discover():                             # nazwy modeli się zmieniły – pobierz aktualną listę i spróbuj
+                self.st["calls"] -= 1
+                self.run_calls -= 1
+                return self.ask(system, prompt, search)
         self.st["err"] += 1
         self.st["last"] = "limit wszystkich modeli" if self.st.get("last") == 429 else "brak modelu"
         self.dead = True
         return None, []
+
+    # ------------------------------------------------------------------ modele
+    def models(self):
+        base = list(self.c.get("models", ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest",
+                                          "gemini-2.5-flash-lite"]))
+        disc = self.state.get("ai_models")
+        if disc and disc.get("m"):
+            return disc["m"] + [m for m in base if m not in disc["m"]]
+        return base
+
+    def _discovered_recently(self):
+        d = self.state.get("ai_models") or {}
+        return now_ts() - d.get("ts", 0) < 6 * 3600
+
+    def discover(self):
+        """Lista modeli dostępnych dla klucza (generateContent, rodzina flash), najnowsze i pełne przed lite/preview."""
+        try:
+            r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 200},
+                             headers={"x-goog-api-key": self.key}, timeout=30)
+            items = r.json().get("models", []) if r.status_code == 200 else []
+        except (requests.RequestException, ValueError):
+            items = []
+        names = []
+        for m in items:
+            name = str(m.get("name", "")).removeprefix("models/")
+            if "generateContent" not in (m.get("supportedGenerationMethods") or []) or "flash" not in name:
+                continue
+            if re.search(r"image|tts|audio|live|embed|vision|robotics|computer-use|native", name):
+                continue
+            names.append(name)
+
+        def rank(n):
+            ver = re.search(r"(\d+(?:\.\d+)?)", n)
+            return ("lite" in n, bool(re.search(r"preview|exp", n)), -(float(ver.group(1)) if ver else 0), n)
+        names.sort(key=rank)
+        self.state["ai_models"] = {"ts": now_ts(), "m": names[:6]}
+        return bool(names)
 
     # ------------------------------------------------------------------ wycena
     def value(self, product, deal_price, cfg, rrp=None):
@@ -256,7 +301,7 @@ class Gemini:
         if not self.key:
             return "AI (Gemini): brak klucza GEMINI_API_KEY – bez wyceny przez wyszukiwarkę"
         s = self.st
-        txt = f"AI (Gemini {s.get('model', '?')}): zapytań dziś {s.get('calls', 0)}/{self.c.get('daily_limit', 200)}, błędów {s.get('err', 0)}"
+        txt = f"AI (Gemini {s.get('model', '–')}): zapytań dziś {s.get('calls', 0)}/{self.c.get('daily_limit', 200)}, błędów {s.get('err', 0)}"
         if s.get("err"):
             txt += f" (ostatni: {s.get('last')} {s.get('msg', '')[:80]})"
         return txt
